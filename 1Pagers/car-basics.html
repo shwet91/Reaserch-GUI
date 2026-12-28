@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Car Basics — How a car works</title>
+<meta name="description" content="Follow a gasoline car from startup to stopping and explore the parts that make it move.">
+<meta name="topic:category" content="Mechanical Engineering">
+<meta name="topic:tags" content="cars,engine,transmission,brakes">
+<meta name="topic:accent" content="#12665c">
+<meta name="topic:slug" content="car-basics">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='none' stroke='%2312665c' stroke-width='6'/%3E%3C/svg%3E">
+<style>
+body { margin: 0; background: #f3f6f5; color: #183232; font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 42rem; margin: auto; padding: 1.5rem; }
+h1 { line-height: 1.2; margin-bottom: .5rem; }
+details { background: white; margin: .75rem 0; border: 1px solid #cbded9; border-radius: .6rem; }
+summary { cursor: pointer; padding: 1rem; color: #12665c; font-weight: bold; }
+details p { margin: 0 1rem 1rem; }
+button { font: inherit; color: white; background: #12665c; border: 0; border-radius: .4rem; padding: .6rem 1rem; margin-right: .4rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+<h1>How a car works</h1>
+<p>Imagine driving a gasoline car around the block. Open each section to see what happens between pressing the start button and parking.</p>
+<details open>
+<summary>Start the engine</summary>
+<p>The battery powers a starter motor that turns the engine. Inside each cylinder, a piston squeezes a mixture of air and fuel. A spark plug ignites it. Expanding gas pushes the piston down, turning the crankshaft. Once the engine runs, the alternator supplies electricity and recharges the battery.</p>
+</details>
+<details>
+<summary>Accelerate and change gears</summary>
+<p>Pressing the accelerator asks the engine for more power. The transmission uses a low gear to give the wheels more turning force when starting out. Higher gears let the engine turn more slowly at cruising speed. The differential lets the driven wheels turn at different speeds around a corner.</p>
+</details>
+<details>
+<summary>Steer around a bend</summary>
+<p>Turning the steering wheel moves a rack that pushes and pulls rods connected to the front wheels. The wheels turn, and the tires grip the road to guide the car around the bend.</p>
+</details>
+<details>
+<summary>Cross a bump</summary>
+<p>Suspension springs compress as the wheels rise over a bump. Shock absorbers slow the springs as they rebound, keeping the car from bouncing repeatedly.</p>
+</details>
+<details>
+<summary>Keep the engine cool</summary>
+<p>A pump circulates coolant through the engine to pick up heat. The radiator transfers that heat to passing air. A fan helps when the car is moving slowly.</p>
+</details>
+<details>
+<summary>Brake and park</summary>
+<p>Pressing the brake pedal creates pressure in brake fluid. At each disc brake, a caliper squeezes pads against a spinning metal disc. Friction slows the wheel and turns motion into heat. The parking brake holds the stopped car in place.</p>
+</details>
+<section>
+<h2>Quick check</h2>
+<p>Which part lets the outside wheel turn faster than the inside wheel during a turn?</p>
+<button type="button" id="diff">Differential</button>
+<button type="button" id="pump">Coolant pump</button>
+<p id="feedback" role="status"></p>
+</section>
+</main>
+<script>
+const feedback = document.getElementById('feedback');
+document.getElementById('diff').onclick = () => {
+  feedback.textContent = 'Correct! The outside wheel travels farther in the same time.';
+};
+document.getElementById('pump').onclick = () => {
+  feedback.textContent = 'The pump circulates coolant. Try the part that connects the driven wheels.';
+};
+</script>
+</body>
+</html>
