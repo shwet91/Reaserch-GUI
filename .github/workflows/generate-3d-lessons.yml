@@ -1,0 +1,71 @@
+name: Generate interactive lessons
+
+on:
+  push:
+    paths:
+      - '1Pagers/*.html'
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    outputs:
+      enhanced: ${{ steps.generate.outputs.enhanced }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --prefix .3d-engine --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: .3d-engine
+        run: npx playwright install --with-deps chromium
+      - name: Generate and verify changed HTML
+        id: generate
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          BEFORE: ${{ github.event.before }}
+          FIRST_COMMIT: ${{ github.event.commits[0].id }}
+        run: |
+          set -euo pipefail
+          if [[ "$BEFORE" =~ ^0+$ ]]; then
+            # A new branch has no previous tip. Compare against the first pushed commit's parent.
+            BEFORE=$(git rev-parse --verify "${FIRST_COMMIT:-$GITHUB_SHA}^" 2>/dev/null || git hash-object -t tree /dev/null)
+          fi
+          git diff --name-only -z --diff-filter=AMRT "$BEFORE" "$GITHUB_SHA" -- ':(glob)1Pagers/*.html' > changed-files
+          mkdir -p enhanced
+          echo "enhanced=false" >> "$GITHUB_OUTPUT"
+          while IFS= read -r -d '' file; do
+            if [[ -L "$file" || ! -f "$file" ]]; then
+              echo "Expected a regular HTML file: $file" >&2
+              exit 1
+            fi
+            node pipeline.ts "$file"
+            name=${file##*/}
+            mv -- "results/${name%.html}-3d.html" "enhanced/$name"
+            echo "enhanced=true" >> "$GITHUB_OUTPUT"
+          done < changed-files
+      - uses: actions/upload-artifact@v4
+        if: steps.generate.outputs.enhanced == 'true'
+        with:
+          name: enhanced-lessons
+          path: enhanced/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    needs: generate
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/super-se-upar'
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-3d-instances.yml
+    with:
+      enhanced: ${{ needs.generate.outputs.enhanced == 'true' }}

@@ -58,7 +58,7 @@ You can contribute a new research GUI either by scaffolding one with the CLI or 
    npm run verify
    ```
 
-   Once pushed or merged into `main` / `super-se-upar`, GitHub Actions automatically compiles `dist/`, verifies every instance in headless Chromium, updates the live demo table above, and deploys to GitHub Pages.
+   Set the repository Actions secret `API_KEY` to an OpenRouter API key. A push that adds or edits a direct `1Pagers/*.html` file generates a verified 3D lesson for each changed file. Download the `enhanced-lessons` artifact from the run. Pushes to `main` or `super-se-upar` also build and verify the full Atlas, save the enhanced copies in `generated/`, update the live demo table, and deploy `dist/` to GitHub Pages.
 
 ## Tech Stack
 

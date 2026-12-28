@@ -3,6 +3,7 @@ dist/
 .3d-engine/node_modules/
 
 # Private & work-in-progress drafts
+/.env
 Private/
 drafts/
 /1Pagers/Two democracies, side by side.html

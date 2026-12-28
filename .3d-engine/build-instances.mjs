@@ -468,7 +468,17 @@ const redirectMap = {};
 const parsedItems = [];
 
 for (const entry of htmlEntries) {
-  const rawHtml = fs.readFileSync(entry.absPath, 'utf8');
+  const original = fs.readFileSync(entry.absPath, 'utf8');
+  const enhanced = path.join(ROOT_DIR, 'generated', path.basename(entry.relPath));
+  let rawHtml = original;
+  if (entry.relPath.startsWith('1Pagers/') && fs.existsSync(enhanced)) {
+    const candidate = fs.readFileSync(enhanced, 'utf8');
+    // Only use a verified enhancement for this exact revision of the original.
+    const frame = /<iframe data-lesson-3d [^>]*><\/iframe>/;
+    if (frame.test(candidate) && candidate.replace(frame, '') === original) {
+      rawHtml = candidate;
+    }
+  }
   const meta = extractMetaMap(rawHtml);
   const title = extractTitle(rawHtml, entry.relPath);
   const baseName = path.basename(entry.relPath);

@@ -7,11 +7,16 @@ on:
       - super-se-upar
     paths:
       - '*.html'
-      - '1Pagers/**/*.html'
       - 'topics/**/*.html'
       - '.3d-engine/**'
       - '.github/workflows/deploy-3d-instances.yml'
+      - '!1Pagers/*.html'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      enhanced:
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -39,6 +44,13 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: 24
+
+      - name: Retrieve verified enhancements
+        if: inputs.enhanced
+        uses: actions/download-artifact@v4
+        with:
+          name: enhanced-lessons
+          path: generated
 
       - name: Cache npm Dependencies
         uses: actions/cache@v4
@@ -81,13 +93,14 @@ jobs:
       - name: E2E Headless Browser Verification (Blocks Broken Deploys)
         run: node .3d-engine/verify-build.mjs
 
-      - name: Commit Updated Live Demo Table to README.md
+      - name: Persist verified lessons and README
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet README.md; then
-            git add README.md
-            git commit -m "docs: auto-update verified 3D demo links in README [skip ci]"
+          git add README.md
+          if [ -d generated ]; then git add -- generated; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish verified 3D lessons and demo links [skip ci]"
             git push
           fi
 
