@@ -64,38 +64,63 @@ async function requestOpenRouter(name: string, body: string) {
   if (!key) throw new Error("Set API_KEY to your OpenRouter key before running the pipeline.");
 
   for (let attempt = 1; attempt <= 2; attempt++) {
-    console.log(`Requesting ${name} from OpenRouter…`);
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(600_000),
-      body,
-    });
+    const started = performance.now();
+    const elapsed = () => ((performance.now() - started) / 1000).toFixed(1) + "s";
+    const label = `[${name} attempt ${attempt}/2]`;
+    console.log(`${label} Sending ${Buffer.byteLength(body)} bytes. Timeout 600s. Decart excluded.`);
+    const signal = AbortSignal.timeout(600_000);
+    let stage = "waiting for headers";
+    let bytes = 0;
+    const heartbeat = setInterval(() => console.log(`${label} ${elapsed()} ${stage}, ${bytes} bytes received.`), 30000);
+    let response: Response | undefined;
     let result;
     let invalidBody = "";
     try {
-      result = await response.json();
+      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      signal,
+      body,
+      });
+      stage = "reading response body";
+      console.log(`${label} Headers after ${elapsed()}: HTTP ${response.status}, request ID ${response.headers.get("x-request-id") ?? "unavailable"}, content type ${response.headers.get("content-type")}, length ${response.headers.get("content-length") ?? "unknown"}.`);
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of response.body ?? []) {
+        if (!bytes) console.log(`${label} First body bytes after ${elapsed()}.`);
+        bytes += chunk.length;
+        chunks.push(chunk);
+      }
+      console.log(`${label} Body complete after ${elapsed()}, ${bytes} bytes.`);
+      stage = "parsing JSON";
+      result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (!result || typeof result !== "object" || Array.isArray(result)) {
         invalidBody = "unexpected JSON structure";
       }
     } catch (error) {
-      invalidBody = error instanceof SyntaxError ? "empty or malformed JSON" : "interrupted response body";
+      const cause = error as Error & { cause?: Error & { code?: string } };
+      const detail = [cause.name, cause.message, cause.cause?.code, cause.cause?.message].filter(Boolean).join(" ");
+      invalidBody = `${stage} failed after ${elapsed()} (${bytes} bytes, timeout=${signal.aborted}): ${detail.replaceAll(key, "[redacted]")}`;
+    } finally {
+      clearInterval(heartbeat);
     }
-    if (response.ok && invalidBody) {
-      const message = `${name} received ${invalidBody} from OpenRouter (HTTP ${response.status}).`;
+    if (invalidBody && (!response || response.ok)) {
+      const message = `${label} ${invalidBody} (HTTP ${response?.status ?? "unavailable"}).`;
       if (attempt === 2) throw new Error(`${message} Retry budget exhausted.`);
       const seconds = 15 * 2 ** (attempt - 1);
       console.warn(`${message} Retrying in ${seconds}s…`);
       await delay(seconds * 1000);
       continue;
     }
+    if (!response) throw new Error(invalidBody);
+    if (invalidBody) console.warn(`${label} ${invalidBody}`);
     result ??= {};
     if (response.ok && !result.error) return result;
     const code = result.error?.code ?? response.status;
+    const reason = [result.error?.message, result.error?.metadata?.raw].join(" ");
+    console.warn(`${label} API error ${code}, provider ${result.error?.metadata?.provider_name ?? "unknown"}: ${reason.replaceAll(key, "[redacted]").slice(0, 500)}`);
     if (![429, 500, 502, 503, 504].includes(Number(code))) {
       throw new Error(`${name} failed on OpenRouter (code ${code}).`);
     }
-    const reason = [result.error?.message, result.error?.metadata?.raw].join(" ");
     if (Number(code) === 429 && /rate-limited upstream/i.test(reason)) {
       const provider = result.error?.metadata?.provider_name;
       console.warn(`Upstream rate limit reported by ${provider || "the provider"}.`);
@@ -121,7 +146,7 @@ async function generate<T>(name: string, instructions: string, input: object, pr
         "recursive/flint-v1.1:free",
         "particle-ai/particle-1:free",
       ],
-      provider: { allow_fallbacks: true },
+      provider: { allow_fallbacks: true, ignore: ["decart"] },
       response_format: { type: properties ? "json_object" : "text" },
       temperature: 0.2,
       messages: [
@@ -130,12 +155,13 @@ async function generate<T>(name: string, instructions: string, input: object, pr
         { role: "user", content: JSON.stringify(input) },
       ],
   }));
-  console.log(`${name} answered by ${result.model ?? "OpenRouter"}.`);
+  console.log(`${name} answered by ${result.model ?? "unknown model"} via ${result.provider ?? "unknown provider"}; generation ID ${result.id ?? "unknown"}; finish reason ${result.choices?.[0]?.finish_reason ?? "missing"}; usage ${JSON.stringify(result.usage ?? {})}.`);
   const choice = result.choices?.[0];
   if (choice?.message?.refusal || choice?.finish_reason === "content_filter") {
     throw new Error(`${name} was refused or filtered by the model.`);
   }
   const content = typeof choice?.message?.content === "string" ? choice.message.content : "";
+  console.log(`${name} returned ${content.length} characters.`);
   if (choice?.finish_reason !== "stop" || !content.trim()) {
     const diagnostic = `${name} incomplete (finish_reason=${choice?.finish_reason ?? "missing"}, characters=${content.length}).`;
     if (properties) throw new Error(diagnostic);
@@ -418,9 +444,11 @@ function outputName(filename: string) {
 
 export async function enhanceHtml(html: string, filename = "lesson.html"): Promise<string> {
   const anchors = findAnchors(html);
+  console.log(`Parsed ${filename}: ${Buffer.byteLength(html)} HTML bytes, ${anchors.length} placement candidates.`);
   if (!anchors.length) throw new Error("No suitable lesson element found in the HTML.");
   const plan = await planVisualization(html, anchors);
   const offset = anchors[plan.anchor][plan.position];
+  console.log(`Plan validated: anchor ${plan.anchor}, ${plan.position}, insertion offset ${offset}.`);
   const directory = join(import.meta.dirname, "results");
   await mkdir(directory, { recursive: true });
   const destination = join(directory, outputName(filename));
@@ -436,9 +464,11 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
       stage = "Build";
       console.log(`[${label}] Building Three.js bundle.`);
       const script = await bundleVisualization(javascript);
+      console.log(`[${label}] Bundle complete: ${Buffer.byteLength(script)} bytes.`);
       const output = html.slice(0, offset) + makeFrame(plan.title, script) + html.slice(offset);
       stage = "Write";
       await writeFile(temporary, output, { encoding: "utf8", flag: "wx" });
+      console.log(`[${label}] Wrote ${Buffer.byteLength(output)} bytes for verification.`);
       if (process.env.LESSON_PREVIEW_DIR) {
         const previews = process.env.LESSON_PREVIEW_DIR;
         await mkdir(previews, { recursive: true });
