@@ -66,10 +66,25 @@ async function requestOpenRouter(name: string, body: string) {
       signal: AbortSignal.timeout(600_000),
       body,
     });
-    const result = await response.json().catch(() => {
-      if (response.status === 429) return {};
-      throw new Error(`Invalid OpenRouter response (HTTP ${response.status}).`);
-    });
+    let result;
+    let invalidBody = "";
+    try {
+      result = await response.json();
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        invalidBody = "unexpected JSON structure";
+      }
+    } catch (error) {
+      invalidBody = error instanceof SyntaxError ? "empty or malformed JSON" : "interrupted response body";
+    }
+    if (response.ok && invalidBody) {
+      const message = `${name} received ${invalidBody} from OpenRouter (HTTP ${response.status}).`;
+      if (attempt === 5) throw new Error(`${message} Retry budget exhausted.`);
+      const seconds = 15 * 2 ** (attempt - 1);
+      console.warn(`${message} Retrying in ${seconds}s…`);
+      await delay(seconds * 1000);
+      continue;
+    }
+    result ??= {};
     if (response.ok && !result.error) return result;
     const code = result.error?.code ?? response.status;
     if (![429, 500, 502, 503, 504].includes(Number(code))) {
