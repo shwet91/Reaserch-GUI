@@ -254,13 +254,33 @@ async function implementVisualization(html: string, plan: Plan) {
     const renderLesson = ${renderer};
     renderLesson(THREE, document.getElementById("lesson"));
   `;
-  const bundle = await build({
-    stdin: { contents: source, resolveDir: join(import.meta.dirname, ".3d-engine") },
+  const compile = (contents: string) => build({
+    stdin: { contents, resolveDir: join(import.meta.dirname, ".3d-engine") },
+    logLevel: "silent",
     bundle: true,
     write: false,
     format: "iife",
     minify: true,
     legalComments: "inline",
+  });
+  const bundle = await compile(source).catch(async error => {
+    // Only convert a duplicate declaration into an assignment when the first let is empty.
+    const lines = source.split("\n");
+    let repaired = false;
+    for (const issue of error.errors ?? []) {
+      const duplicate = issue.location;
+      const first = issue.notes?.[0]?.location;
+      if (!first || !duplicate || !issue.text.includes("has already been declared")) continue;
+      const name = duplicate.lineText.slice(duplicate.column, duplicate.column + duplicate.length);
+      if (first.lineText.trim() !== `let ${name};`) continue;
+      const line = lines[duplicate.line - 1];
+      if (!line.trimStart().startsWith(`let ${name} =`)) continue;
+      lines[duplicate.line - 1] = line.replace("let ", "");
+      repaired = true;
+      console.log(`Repaired duplicate declaration of ${name}.`);
+    }
+    if (!repaired) throw error;
+    return compile(lines.join("\n"));
   });
   const script = bundle.outputFiles[0].text;
   new Script(script);
