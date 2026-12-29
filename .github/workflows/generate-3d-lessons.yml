@@ -45,9 +45,11 @@ jobs:
               echo "Expected a regular HTML file: $file" >&2
               exit 1
             fi
+            echo "Processing $file (up to five LLM repairs)"
             node pipeline.ts "$file"
             name=${file##*/}
             mv -- "results/${name%.html}-3d.html" "enhanced/$name"
+            echo "Verified $file staged for enhanced-lessons artifact."
             echo "enhanced=true" >> "$GITHUB_OUTPUT"
           done < changed-files
       - uses: actions/upload-artifact@v4
