@@ -32,19 +32,24 @@ function findAnchors(html: string) {
     const parent = node.parentNode;
     if (location?.startTag && location.endTag && parent && "tagName" in parent &&
         containers.has(parent.tagName) && !["script", "style", "template"].includes(node.tagName)) {
-      // Keep the model outside switchable panels, even when the chosen diagram is nested.
-      let panel = node;
-      while (panel.parentNode && "tagName" in panel.parentNode) {
-        if (panel.attrs.some(attr => attr.name === "role" && attr.value === "tabpanel")) break;
-        panel = panel.parentNode;
+      // Place the frame beside the outermost hidden container, including nested disclosures.
+      let before = location.startOffset;
+      let after = location.endTag.endOffset;
+      let ancestor = node;
+      while (ancestor.parentNode && "tagName" in ancestor.parentNode) {
+        const panel = ancestor.attrs.some(attr => attr.name === "role" && attr.value === "tabpanel");
+        const collapsed = ancestor.tagName === "details" && !ancestor.attrs.some(attr => attr.name === "open");
+        if ((panel || collapsed) && ancestor.sourceCodeLocation) {
+          before = ancestor.sourceCodeLocation.startOffset;
+          after = panel ? before : ancestor.sourceCodeLocation.endOffset;
+        }
+        ancestor = ancestor.parentNode;
       }
-      const inPanel = panel.attrs.some(attr => attr.name === "role" && attr.value === "tabpanel");
-      const panelOffset = inPanel ? panel.sourceCodeLocation?.startOffset : undefined;
       anchors.push({
         tag: html.slice(location.startOffset, location.startTag.endOffset),
         line: location.startLine,
-        before: panelOffset ?? location.startOffset,
-        after: panelOffset ?? location.endTag.endOffset,
+        before,
+        after,
       });
     }
     for (const child of node.childNodes) visit(child);
@@ -170,7 +175,8 @@ async function planVisualization(html: string, anchors: ReturnType<typeof findAn
     Specify the learning objective, objects, spatial relationships, states, controls and
     feedback. Use the lesson's language and terminology. Choose an anchor by its index
     and place the model immediately before or after it. Prefer a visible, stable location
-    near the relevant explanation. Consider mobile layouts and elements replaced by scripts.
+    near the relevant explanation. Avoid collapsed details, hidden sections and inactive tabs.
+    Consider mobile layouts and elements replaced by scripts.
   `, { html, anchors: anchors.map(({ tag, line }, index) => ({ index, tag, line })) }, {
     title: string,
     anchor: { type: "integer" },
@@ -249,6 +255,9 @@ async function implementVisualization(html: string, plan: Plan, repair?: Repair)
     Use shared geometry and instancing for repeated meshes. Disable antialiasing.
     Update DOM text only when values change. Render static scenes on demand.
     Use time-based animation and avoid per-frame allocations.
+    Reserve space for controls inside the 460px frame. Use a vertical flex layout with
+    a flexible canvas container and non-shrinking controls. Size the renderer to the
+    container, not the full root. Observe container resizing and update camera aspect.
     For THREE.Clock use getElapsedTime(), never getElapsed().
     Keep all content usable within the frame. Use vanilla JS, no imports, external assets,
     network requests, storage, parent access, markdown or script tags.
@@ -319,7 +328,24 @@ function makeFrame(title: string, script: string) {
   const page = `<!doctype html><html><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
     <style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif}#lesson{height:460px}</style>
-    </head><body><div id="lesson"></div><script>${script}</script></body></html>`;
+    </head><body><div id="lesson"></div><script>${script}</script>
+    <script>
+      const lesson = document.getElementById("lesson");
+      function fitControls() {
+        const canvas = lesson.querySelector("canvas");
+        if (!canvas || lesson.scrollHeight <= lesson.clientHeight) return;
+        let stage = canvas;
+        while (stage.parentElement !== lesson) stage = stage.parentElement;
+        if (stage.querySelector("button,input,select") || stage === canvas && !stage.clientHeight) return;
+        const height = stage.clientHeight - (lesson.scrollHeight - lesson.clientHeight);
+        if (height < 120) return;
+        stage.style.height = height + "px";
+        canvas.style.height = "100%";
+        if (stage === canvas) canvas.style.height = height + "px";
+      }
+      new MutationObserver(fitControls).observe(lesson, { childList: true, subtree: true });
+      fitControls();
+    </script></body></html>`;
   return `<iframe data-lesson-3d title="${escapeAttribute(title)}" sandbox="allow-scripts"
     style="display:block;width:100%;max-width:100%;height:460px;border:0;flex:none"
     src="data:text/html;base64,${Buffer.from(page).toString("base64")}"></iframe>`;
@@ -358,6 +384,7 @@ async function verifyModel(path: string) {
     });
     await page.goto(pathToFileURL(path).href);
     const host = page.locator("iframe[data-lesson-3d]");
+    if (!await host.isVisible()) throw new ModelError("The model iframe is hidden. Choose a visible placement.");
     await host.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }), undefined, { timeout: 12000 });
     const frame = host.contentFrame();
     try {
@@ -373,6 +400,12 @@ async function verifyModel(path: string) {
       throw new ModelError([...errors, state, error.message].join("\n"));
     }
     if (errors.length) throw new ModelError(errors.join("\n"));
+    const clipped = await frame.locator("body").evaluate(body =>
+      Array.from(body.querySelectorAll("button,input,select")).some(control => {
+        const rect = control.getBoundingClientRect();
+        return rect.height > 0 && rect.bottom > window.innerHeight + 1;
+      }));
+    if (clipped) throw new ModelError("Controls extend below the 460px frame. Reserve space for controls and resize the canvas.");
     console.log("Verified visible 3D geometry in Chrome.");
   } finally {
     await browser.close();
