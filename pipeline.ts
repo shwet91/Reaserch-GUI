@@ -76,6 +76,10 @@ async function requestOpenRouter(name: string, body: string) {
       throw new Error(`${name} failed on OpenRouter (code ${code}).`);
     }
     const reason = [result.error?.message, result.error?.metadata?.raw].join(" ");
+    if (Number(code) === 429 && /rate-limited upstream/i.test(reason)) {
+      const provider = result.error?.metadata?.provider_name;
+      console.warn(`Upstream rate limit reported by ${provider || "the provider"}.`);
+    }
     if (/free-models-per-day|daily (?:request |rate )?limit|requests per day/i.test(reason)) {
       throw new Error("OpenRouter daily free-model quota reached. Rerun after the quota resets.");
     }
@@ -92,7 +96,11 @@ async function requestOpenRouter(name: string, body: string) {
 
 async function generate<T>(name: string, instructions: string, input: object, properties?: Record<string, { type: string }>): Promise<T> {
   const result = await requestOpenRouter(name, JSON.stringify({
-      model: "z-ai/glm-5.3:free",
+      models: [
+        "z-ai/glm-5.3:free",
+        "recursive/flint-v1.1:free",
+        "particle-ai/particle-1:free",
+      ],
       provider: { allow_fallbacks: true },
       response_format: { type: properties ? "json_object" : "text" },
       temperature: 0.2,
