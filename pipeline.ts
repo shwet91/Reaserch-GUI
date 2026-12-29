@@ -127,16 +127,21 @@ async function generate<T>(name: string, instructions: string, input: object, pr
   }));
   console.log(`${name} answered by ${result.model ?? "OpenRouter"}.`);
   const choice = result.choices?.[0];
-  if (choice?.finish_reason !== "stop" || !choice.message?.content || choice.message.refusal) {
-    throw new Error(`${name} did not return a complete response.`);
+  if (choice?.message?.refusal || choice?.finish_reason === "content_filter") {
+    throw new Error(`${name} was refused or filtered by the model.`);
+  }
+  const content = typeof choice?.message?.content === "string" ? choice.message.content : "";
+  if (choice?.finish_reason !== "stop" || !content.trim()) {
+    const diagnostic = `${name} incomplete (finish_reason=${choice?.finish_reason ?? "missing"}, characters=${content.length}).`;
+    if (properties) throw new Error(diagnostic);
+    throw new IncompleteCode(diagnostic, content);
   }
   if (!properties) {
     const code = choice.message.content.trim();
     const fenced = code.match(/^```(?:javascript|js)?\s*([\s\S]*?)\s*```$/i);
     return { javascript: fenced?.[1] ?? code } as T;
   }
-  const content = choice.message.content.trim();
-  const fenced = content.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const fenced = content.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   let output;
   try {
     output = JSON.parse(fenced?.[1] ?? content);
@@ -220,6 +225,13 @@ function tuneRenderer(renderer: import("three").WebGLRenderer) {
 }
 
 type Repair = { javascript: string; error: string };
+class IncompleteCode extends Error {
+  javascript: string;
+  constructor(message: string, javascript: string) {
+    super(message);
+    this.javascript = javascript;
+  }
+}
 const maxRepairs = 5;
 
 async function implementVisualization(html: string, plan: Plan, repair?: Repair) {
@@ -372,9 +384,11 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
     const label = attempt ? `Repair ${attempt}/${maxRepairs}` : "Initial generation";
     console.log(`[${label}] Requesting ${repair ? "corrected" : "new"} JavaScript for ${filename}.`);
-    const { javascript } = await implementVisualization(html, plan, repair);
-    let stage = "Build";
+    let javascript = "";
+    let stage = "Generation";
     try {
+      ({ javascript } = await implementVisualization(html, plan, repair));
+      stage = "Build";
       console.log(`[${label}] Building Three.js bundle.`);
       const script = await bundleVisualization(javascript);
       const output = html.slice(0, offset) + makeFrame(plan.title, script) + html.slice(offset);
@@ -390,7 +404,8 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[${label}] ${stage} failed:\n${message}`);
-      if (stage !== "Build" && !(error instanceof ModelError)) throw error;
+      if (error instanceof IncompleteCode) javascript = error.javascript;
+      else if (stage !== "Build" && !(error instanceof ModelError)) throw error;
       if (attempt === maxRepairs) {
         console.error("All five repairs failed. Reporting the latest error.");
         throw error;
