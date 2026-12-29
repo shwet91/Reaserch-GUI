@@ -249,6 +249,7 @@ async function implementVisualization(html: string, plan: Plan, repair?: Repair)
     Use shared geometry and instancing for repeated meshes. Disable antialiasing.
     Update DOM text only when values change. Render static scenes on demand.
     Use time-based animation and avoid per-frame allocations.
+    For THREE.Clock use getElapsedTime(), never getElapsed().
     Keep all content usable within the frame. Use vanilla JS, no imports, external assets,
     network requests, storage, parent access, markdown or script tags.
   `, { html, plan, repair });
@@ -264,6 +265,9 @@ async function bundleVisualization(javascript: string) {
     const tuneRenderer = ${tuneRenderer.toString()};
     const THREE = {
       ...library,
+      Clock: class extends library.Clock {
+        getElapsed() { return this.getElapsedTime(); }
+      },
       WebGLRenderer: class extends library.WebGLRenderer {
         constructor(options) {
           super({ antialias: false, ...options });
@@ -353,12 +357,20 @@ async function verifyModel(path: string) {
       }
     });
     await page.goto(pathToFileURL(path).href);
-    const frame = page.frameLocator("iframe[data-lesson-3d]");
+    const host = page.locator("iframe[data-lesson-3d]");
+    await host.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }), undefined, { timeout: 12000 });
+    const frame = host.contentFrame();
     try {
       await frame.locator('canvas[data-rendered="true"]').waitFor({ state: "visible", timeout: 12000 });
     } catch (error) {
       if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
-      throw new ModelError([...errors, error.message].join("\n"));
+      const state = await frame.locator("body").evaluate(body => {
+        const canvas = body.querySelector("canvas");
+        if (!canvas) return "No canvas was created.";
+        const rect = canvas.getBoundingClientRect();
+        return `Canvas ${rect.width}×${rect.height}, triangle draw detected: ${canvas.dataset.rendered === "true"}.`;
+      }, undefined, { timeout: 2000 }).catch(() => "Model frame unavailable.");
+      throw new ModelError([...errors, state, error.message].join("\n"));
     }
     if (errors.length) throw new ModelError(errors.join("\n"));
     console.log("Verified visible 3D geometry in Chrome.");
@@ -410,7 +422,8 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
         console.error("All five repairs failed. Reporting the latest error.");
         throw error;
       }
-      repair = { javascript, error: message };
+      if (javascript.trim() || !repair) repair = { javascript, error: message };
+      else console.log("Empty response. Retaining the last implementation and its original diagnostic.");
       console.log(`Sending failed code and error to the LLM for repair ${attempt + 1}/${maxRepairs}.`);
     } finally {
       await rm(temporary, { force: true });
