@@ -29,6 +29,7 @@ jobs:
         id: generate
         env:
           API_KEY: ${{ secrets.API_KEY }}
+          LESSON_PREVIEW_DIR: ${{ runner.temp }}/lesson-previews
           BEFORE: ${{ github.event.before }}
           FIRST_COMMIT: ${{ github.event.commits[0].id }}
         run: |
@@ -45,13 +46,21 @@ jobs:
               echo "Expected a regular HTML file: $file" >&2
               exit 1
             fi
-            echo "Processing $file (up to five LLM repairs)"
+            echo "Processing $file"
             node pipeline.ts "$file"
             name=${file##*/}
             mv -- "results/${name%.html}-3d.html" "enhanced/$name"
             echo "Verified $file staged for enhanced-lessons artifact."
             echo "enhanced=true" >> "$GITHUB_OUTPUT"
           done < changed-files
+      - name: Save generated HTML after failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-lesson-previews
+          path: ${{ runner.temp }}/lesson-previews/
+          include-hidden-files: true
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: steps.generate.outputs.enhanced == 'true'
         with:

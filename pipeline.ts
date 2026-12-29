@@ -58,7 +58,7 @@ async function requestOpenRouter(name: string, body: string) {
   const key = process.env.API_KEY?.trim();
   if (!key) throw new Error("Set API_KEY to your OpenRouter key before running the pipeline.");
 
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     console.log(`Requesting ${name} from OpenRouter…`);
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -78,7 +78,7 @@ async function requestOpenRouter(name: string, body: string) {
     }
     if (response.ok && invalidBody) {
       const message = `${name} received ${invalidBody} from OpenRouter (HTTP ${response.status}).`;
-      if (attempt === 5) throw new Error(`${message} Retry budget exhausted.`);
+      if (attempt === 2) throw new Error(`${message} Retry budget exhausted.`);
       const seconds = 15 * 2 ** (attempt - 1);
       console.warn(`${message} Retrying in ${seconds}s…`);
       await delay(seconds * 1000);
@@ -101,7 +101,7 @@ async function requestOpenRouter(name: string, body: string) {
     const header = response.headers.get("retry-after");
     const retryAfter = Number(header) || Math.ceil((Date.parse(header ?? "") - Date.now()) / 1000);
     const seconds = Math.max(15 * 2 ** (attempt - 1), retryAfter || 0);
-    if (attempt === 5 || seconds > 300) {
+    if (attempt === 2 || seconds > 300) {
       throw new Error(`${name} failed on OpenRouter (code ${code}). ${seconds > 300 ? `Retry after ${seconds}s.` : "Retry budget exhausted."}`);
     }
     console.log(`OpenRouter returned ${code}. Retrying in ${seconds}s…`);
@@ -232,7 +232,7 @@ class IncompleteCode extends Error {
     this.javascript = javascript;
   }
 }
-const maxRepairs = 5;
+const maxRepairs = 1;
 
 async function implementVisualization(html: string, plan: Plan, repair?: Repair) {
   return generate<{ javascript: string }>(repair ? "visualization_repair" : "visualization_code", `
@@ -406,6 +406,11 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
       const output = html.slice(0, offset) + makeFrame(plan.title, script) + html.slice(offset);
       stage = "Write";
       await writeFile(temporary, output, { encoding: "utf8", flag: "wx" });
+      if (process.env.LESSON_PREVIEW_DIR) {
+        const previews = process.env.LESSON_PREVIEW_DIR;
+        await mkdir(previews, { recursive: true });
+        await writeFile(join(previews, basename(filename)), output, "utf8");
+      }
       stage = "Browser verification";
       console.log(`[${label}] Checking visible 3D geometry in Chromium.`);
       await verifyModel(temporary);
@@ -419,7 +424,7 @@ export async function enhanceHtml(html: string, filename = "lesson.html"): Promi
       if (error instanceof IncompleteCode) javascript = error.javascript;
       else if (stage !== "Build" && !(error instanceof ModelError)) throw error;
       if (attempt === maxRepairs) {
-        console.error("All five repairs failed. Reporting the latest error.");
+        console.error(`Repair limit reached (${maxRepairs}). Reporting the latest error.`);
         throw error;
       }
       if (javascript.trim() || !repair) repair = { javascript, error: message };
